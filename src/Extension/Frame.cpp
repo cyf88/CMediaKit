@@ -131,8 +131,8 @@ const char *getCodecName(CodecId codec) {
     }
 }
 
-#define XX(name, type, value, str, mpeg_id, mp4_id) {str, name},
-static map<string, CodecId, StrCaseCompare> codec_map = { CODEC_MAP(XX) };
+#define XX(name, type, value, str, mpeg_id, mp4_id) { str, name },
+static map<string, CodecId, StrCaseCompare> codec_map = { CODEC_MAP(XX) { "SVAC", CodecSVACV } };
 #undef XX
 
 CodecId getCodecId(const string &str){
@@ -190,7 +190,8 @@ bool FrameMerger::willFlush(const Frame::Ptr &frame) const{
             bool new_frame = false;
             switch (frame->getCodecId()) {
                 case CodecH264:
-                case CodecH265: {
+                case CodecH265:
+                case CodecSVACV: {
                     // 如果是新的一帧，前面的缓存需要输出  [AUTO-TRANSLATED:b4deff81]
                     // If it is a new frame, the previous cache needs to be output.
                     new_frame = frame->prefixSize();
@@ -254,7 +255,8 @@ void FrameMerger::doMerge(BufferLikeString &merged, const Frame::Ptr &frame) con
 static bool isNeedMerge(CodecId codec){
     switch (codec) {
         case CodecH264:
-        case CodecH265: return true;
+        case CodecH265:
+        case CodecSVACV: return true;
         default: return false;
     }
 }

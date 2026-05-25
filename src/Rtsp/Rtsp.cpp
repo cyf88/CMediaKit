@@ -34,6 +34,12 @@ int RtpPayload::getClockRate(int pt) {
 }
 
 int RtpPayload::getClockRateByCodec(CodecId codec) {
+    if (codec == CodecSVACV) {
+        return 90000;
+    }
+    if (codec == CodecSVACA) {
+        return 8000;
+    }
 #define XX(name, type, value, clock_rate, channel, codec_id) { codec_id, clock_rate },
     static map<CodecId, int> s_map = { RTP_PT_MAP(XX) };
 #undef XX
@@ -764,7 +770,8 @@ DefaultSdp::DefaultSdp(int payload_type, const Track &track)
     if (payload_type < 96) {
         return;
     }
-    _printer << "a=rtpmap:" << payload_type << " " << track.getCodecName() << "/" << getSampleRate();
+    //_printer << "a=rtpmap:" << payload_type << " " << track.getCodecName() << "/" << getSampleRate();
+    _printer << "a=rtpmap:" << payload_type << " " << "H264" << "/" << getSampleRate();
     if (track.getTrackType() == TrackAudio) {
         _printer << "/" << static_cast<const AudioTrack &>(track).getAudioChannel();
     }
