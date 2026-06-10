@@ -84,6 +84,9 @@ void MP4Demuxer::onAudioTrack(uint32_t track, uint8_t object, int channel_count,
 }
 
 int64_t MP4Demuxer::seekTo(int64_t stamp_ms) {
+    if (!_mov_reader) {
+        return -1;
+    }
     if(0 != mov_reader_seek(_mov_reader.get(),&stamp_ms)){
         return -1;
     }
@@ -103,6 +106,10 @@ struct Context {
 Frame::Ptr MP4Demuxer::readFrame(bool &keyFrame, bool &eof) {
     keyFrame = false;
     eof = false;
+    if (!_mov_reader) {
+        eof = true;
+        return nullptr;
+    }
 
     static mov_reader_onread2 mov_onalloc = [](void *param, uint32_t track_id, size_t bytes, int64_t pts, int64_t dts, int flags) -> void * {
         Context *ctx = (Context *) param;
@@ -147,7 +154,8 @@ Frame::Ptr MP4Demuxer::makeFrame(uint32_t track_id, Buffer::Ptr buf, int64_t pts
     auto codec = it->second->getCodecId();
     switch (codec) {
         case CodecH264:
-        case CodecH265: {
+        case CodecH265:
+        case CodecSVACV: {
             auto bytes = buf->size();
             auto data = buf->data();
             auto offset = 0u;
@@ -244,6 +252,10 @@ int64_t MultiMP4Demuxer::seekTo(int64_t stamp_ms) {
 }
 
 Frame::Ptr MultiMP4Demuxer::readFrame(bool &keyFrame, bool &eof) {
+    if (_demuxers.empty() || _it == _demuxers.end() || !_it->second) {
+        eof = true;
+        return nullptr;
+    }
     for (;;) {
         auto ret = _it->second->readFrame(keyFrame, eof);
         if (ret) {

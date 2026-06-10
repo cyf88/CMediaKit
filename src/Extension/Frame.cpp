@@ -15,6 +15,9 @@
 
 #if defined(ENABLE_MP4)
 #include "mov-format.h"
+#ifndef MOV_OBJECT_SVAC
+#define MOV_OBJECT_SVAC 0xC4 // GB/T 25724 SVAC，与 mov-format.h 保持一致
+#endif
 #endif
 
 #if defined(ENABLE_HLS) || defined(ENABLE_RTPPROXY)

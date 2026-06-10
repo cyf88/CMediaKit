@@ -232,6 +232,8 @@ MultiMediaSourceMuxer::MultiMediaSourceMuxer(const MediaTuple& tuple, float dur_
     }
     if (option.enable_mp4) {
         _mp4 = Recorder::createRecorder(Recorder::type_mp4, _tuple, option);
+        InfoL << "MP4 recording enabled, save path: "
+              << Recorder::getRecordPath(Recorder::type_mp4, _tuple, option.mp4_save_path);
     }
     if (option.enable_ts) {
         _ts = dynamic_pointer_cast<TSMediaSourceMuxer>(Recorder::createRecorder(Recorder::type_ts, _tuple, option));

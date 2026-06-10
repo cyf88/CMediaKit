@@ -425,6 +425,9 @@ extern const std::string kLowLatency;
 // 迫使客户端重新SETUP并切换到对应协议。目前支持FFMPEG和VLC  [AUTO-TRANSLATED:45f9cddb]
 // Force the client to re-SETUP and switch to the corresponding protocol. Currently supports FFMPEG and VLC
 extern const std::string kRtpTransportType;
+// SVAC RTSP 发送前（RTP 打包前）将 Annex B ES 落盘，便于与拉流端对比
+extern const std::string kSvacEsDump;
+extern const std::string kSvacEsDumpDir;
 } // namespace Rtsp
 
 // //////////RTMP服务器配置///////////  [AUTO-TRANSLATED:8de6f41f]

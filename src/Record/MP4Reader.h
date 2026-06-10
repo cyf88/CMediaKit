@@ -39,6 +39,8 @@ public:
 
     MP4Reader(const MediaTuple &tuple, const std::string &file_path, const ProtocolOption &option, toolkit::EventPoller::Ptr poller = nullptr);
 
+    ~MP4Reader() override;
+
     /**
      * 开始解复用MP4文件
      * @param sample_ms 每次读取文件数据量，单位毫秒，置0时采用配置文件配置
@@ -86,10 +88,13 @@ private:
     uint32_t getCurrentStamp();
     void setCurrentStamp(uint32_t stamp);
     bool seekTo(uint32_t stamp_seek);
+    bool seekTo_l(uint32_t stamp_seek);
+    void pause_l(bool pause);
 
     void setup(const MediaTuple &tuple, const std::string &file_path, const ProtocolOption &option, toolkit::EventPoller::Ptr poller);
 
 private:
+    bool _closed = false;
     bool _file_repeat = false;
     bool _have_video = false;
     bool _paused = false;
@@ -97,6 +102,7 @@ private:
     uint32_t _last_dts = 0;
     uint32_t _seek_to = 0;
     std::string _file_path;
+    MediaTuple _tuple;
     std::recursive_mutex _mtx;
     toolkit::Ticker _seek_ticker;
     toolkit::Timer::Ptr _timer;

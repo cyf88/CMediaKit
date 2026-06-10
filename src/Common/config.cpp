@@ -247,6 +247,8 @@ const string kKeepAliveSecond = RTSP_FIELD "keepAliveSecond";
 const string kDirectProxy = RTSP_FIELD "directProxy";
 const string kLowLatency = RTSP_FIELD"lowLatency";
 const string kRtpTransportType = RTSP_FIELD"rtpTransportType";
+const string kSvacEsDump = RTSP_FIELD "svac_es_dump";
+const string kSvacEsDumpDir = RTSP_FIELD "svac_es_dump_dir";
 
 static onceToken token([]() {
     // 默认Md5方式认证  [AUTO-TRANSLATED:6155d989]
@@ -257,6 +259,8 @@ static onceToken token([]() {
     mINI::Instance()[kDirectProxy] = 1;
     mINI::Instance()[kLowLatency] = 0;
     mINI::Instance()[kRtpTransportType] = -1;
+    mINI::Instance()[kSvacEsDump] = 0;
+    mINI::Instance()[kSvacEsDumpDir] = "./svac_rtsp_es_dump";
 });
 } // namespace Rtsp
 

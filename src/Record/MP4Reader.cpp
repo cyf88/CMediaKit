@@ -14,11 +14,48 @@
 #include "Common/config.h"
 #include "Thread/WorkThreadPool.h"
 #include "Util/File.h"
+#include <future>
+#include <map>
 
 using namespace std;
 using namespace toolkit;
 
 namespace mediakit {
+
+namespace {
+
+// createFromMP4 仅由 timer 持有 reader，eof 后 timer 停止会导致对象提前析构；
+// RTSP seek 仍在其他线程访问 demuxer，引发 use-after-free。此处持久持有至 close()。
+class Mp4VodReaderHolder {
+public:
+    static Mp4VodReaderHolder &Instance() {
+        static Mp4VodReaderHolder holder;
+        return holder;
+    }
+
+    void add(const string &key, const MP4Reader::Ptr &reader) {
+        lock_guard<recursive_mutex> l(_mtx);
+        _readers[key] = reader;
+    }
+
+    void remove(const string &key) {
+        lock_guard<recursive_mutex> l(_mtx);
+        _readers.erase(key);
+    }
+
+private:
+    recursive_mutex _mtx;
+    map<string, MP4Reader::Ptr> _readers;
+};
+
+} // namespace
+
+MP4Reader::~MP4Reader() {
+    lock_guard<recursive_mutex> lck(_mtx);
+    _closed = true;
+    _timer = nullptr;
+    Mp4VodReaderHolder::Instance().remove(_tuple.shortUrl());
+}
 
 MP4Reader::MP4Reader(const MediaTuple &tuple, const string &file_path,
                      toolkit::EventPoller::Ptr poller) {
@@ -39,6 +76,7 @@ MP4Reader::MP4Reader(const MediaTuple &tuple, const string &file_path, const Pro
 }
 
 void MP4Reader::setup(const MediaTuple &tuple, const std::string &file_path, const ProtocolOption &option, toolkit::EventPoller::Ptr poller) {
+    _tuple = tuple;
     // 读写文件建议放在后台线程  [AUTO-TRANSLATED:6f09ef53]
     // It is recommended to read and write files in the background thread
     _poller = poller ? std::move(poller) : WorkThreadPool::Instance().getPoller();
@@ -78,6 +116,9 @@ void MP4Reader::setup(const MediaTuple &tuple, const std::string &file_path, con
 }
 
 bool MP4Reader::readSample() {
+    if (_closed || !_demuxer) {
+        return false;
+    }
     if (_paused) {
         // 确保暂停时，时间轴不走动  [AUTO-TRANSLATED:3d38dd31]
         // Ensure that the timeline does not move when paused
@@ -102,7 +143,7 @@ bool MP4Reader::readSample() {
     if (eof && (file_repeat || _file_repeat)) {
         // 需要从头开始看  [AUTO-TRANSLATED:5b563a35]
         // Need to start from the beginning
-        seekTo(0);
+        seekTo_l(0);
         return true;
     }
 
@@ -110,6 +151,9 @@ bool MP4Reader::readSample() {
 }
 
 bool MP4Reader::readNextSample() {
+    if (_closed || !_demuxer) {
+        return false;
+    }
     bool keyFrame = false;
     bool eof = false;
     auto frame = _demuxer->readFrame(keyFrame, eof);
@@ -132,6 +176,8 @@ void MP4Reader::startReadMP4(uint64_t sample_ms, bool ref_self, bool file_repeat
     setCurrentStamp(0);
     auto strong_self = shared_from_this();
     if (_muxer) {
+        // 持久持有，防止 timer 因 eof 停止后对象被析构
+        Mp4VodReaderHolder::Instance().add(_tuple.shortUrl(), strong_self);
         // 一直读到所有track就绪为止  [AUTO-TRANSLATED:410f9ecc]
         // Keep reading until all tracks are ready
         while (!_muxer->isAllTrackReady() && readNextSample());
@@ -147,7 +193,11 @@ void MP4Reader::startReadMP4(uint64_t sample_ms, bool ref_self, bool file_repeat
     if (ref_self) {
         _timer = std::make_shared<Timer>(timer_sec, [strong_self]() {
             lock_guard<recursive_mutex> lck(strong_self->_mtx);
-            return strong_self->readSample();
+            if (strong_self->_closed) {
+                return false;
+            }
+            strong_self->readSample();
+            return !strong_self->_closed;
         }, _poller);
     } else {
         weak_ptr<MP4Reader> weak_self = strong_self;
@@ -157,7 +207,11 @@ void MP4Reader::startReadMP4(uint64_t sample_ms, bool ref_self, bool file_repeat
                 return false;
             }
             lock_guard<recursive_mutex> lck(strong_self->_mtx);
-            return strong_self->readSample();
+            if (strong_self->_closed) {
+                return false;
+            }
+            strong_self->readSample();
+            return !strong_self->_closed;
         }, _poller);
     }
 
@@ -185,21 +239,38 @@ void MP4Reader::setCurrentStamp(uint32_t new_stamp) {
 }
 
 bool MP4Reader::seekTo(MediaSource &sender, uint32_t stamp) {
-    // 拖动进度条后应该恢复播放  [AUTO-TRANSLATED:8a6d11f7]
-    // Playback should resume after dragging the progress bar
-    pause(sender, false);
     TraceL << getOriginUrl(sender) << ",stamp:" << stamp;
-    return seekTo(stamp);
+    auto self = shared_from_this();
+    if (_poller->isCurrentThread()) {
+        lock_guard<recursive_mutex> lck(_mtx);
+        pause_l(false);
+        return seekTo_l(stamp);
+    }
+    auto promise = std::make_shared<std::promise<bool>>();
+    auto future = promise->get_future();
+    _poller->async([self, stamp, promise]() {
+        lock_guard<recursive_mutex> lck(self->_mtx);
+        if (self->_closed || !self->_demuxer) {
+            promise->set_value(false);
+            return;
+        }
+        self->pause_l(false);
+        promise->set_value(self->seekTo_l(stamp));
+    });
+    return future.get();
+}
+
+void MP4Reader::pause_l(bool pause) {
+    if (_paused == pause) {
+        return;
+    }
+    setCurrentStamp(getCurrentStamp());
+    _paused = pause;
 }
 
 bool MP4Reader::pause(MediaSource &sender, bool pause) {
-    if (_paused == pause) {
-        return true;
-    }
-    // _seek_ticker重新计时，不管是暂停还是seek都不影响总的播放进度  [AUTO-TRANSLATED:96051076]
-    // _seek_ticker restarts the timer, whether it is paused or seek does not affect the total playback progress
-    setCurrentStamp(getCurrentStamp());
-    _paused = pause;
+    lock_guard<recursive_mutex> lck(_mtx);
+    pause_l(pause);
     TraceL << getOriginUrl(sender) << ",pause:" << pause;
     return true;
 }
@@ -209,6 +280,7 @@ bool MP4Reader::speed(MediaSource &sender, float speed) {
         WarnL << "播放速度取值范围非法:" << speed;
         return false;
     }
+    lock_guard<recursive_mutex> lck(_mtx);
     // _seek_ticker重置，赋值_seek_to  [AUTO-TRANSLATED:b30a3f06]
     // _seek_ticker reset, assign _seek_to
     setCurrentStamp(getCurrentStamp());
@@ -225,6 +297,13 @@ bool MP4Reader::speed(MediaSource &sender, float speed) {
 
 bool MP4Reader::seekTo(uint32_t stamp_seek) {
     lock_guard<recursive_mutex> lck(_mtx);
+    return seekTo_l(stamp_seek);
+}
+
+bool MP4Reader::seekTo_l(uint32_t stamp_seek) {
+    if (_closed || !_demuxer) {
+        return false;
+    }
     if (stamp_seek > _demuxer->getDurationMS()) {
         // 超过文件长度  [AUTO-TRANSLATED:b4361054]
         // Exceeds the file length
@@ -270,7 +349,12 @@ bool MP4Reader::seekTo(uint32_t stamp_seek) {
 }
 
 bool MP4Reader::close(MediaSource &sender) {
+    lock_guard<recursive_mutex> lck(_mtx);
+    _closed = true;
     _timer = nullptr;
+    Mp4VodReaderHolder::Instance().remove(_tuple.shortUrl());
+    _demuxer.reset();
+    _muxer.reset();
     WarnL << "close media: " << sender.getUrl();
     return true;
 }

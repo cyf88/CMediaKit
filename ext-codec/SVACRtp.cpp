@@ -6,10 +6,98 @@
 
 #include "SVACRtp.h"
 #include "Common/config.h"
+#include "Util/File.h"
+#include "Util/logger.h"
+#include "Util/util.h"
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <vector>
 
+using namespace toolkit;
+
 namespace mediakit {
+
+namespace {
+
+struct SvacEsDumpState {
+    FILE *fp = nullptr;
+    std::string path;
+    uint64_t bytes = 0;
+    uint64_t frames = 0;
+};
+
+std::mutex g_svacEsDumpMutex;
+std::map<const void *, SvacEsDumpState> g_svacEsDumpFiles;
+
+void svacEsDumpClose(SvacEsDumpState &st)
+{
+    if (!st.fp) {
+        return;
+    }
+    fclose(st.fp);
+    st.fp = nullptr;
+    InfoL << "SVAC RTSP ES dump closed: " << st.path << " (" << st.bytes << " bytes, " << st.frames << " frames)";
+}
+
+FILE *svacEsDumpOpen(const void *encoderKey, SvacEsDumpState &st)
+{
+    GET_CONFIG(int, enabled, Rtsp::kSvacEsDump);
+    if (!enabled) {
+        return nullptr;
+    }
+
+    GET_CONFIG(std::string, parentDir, Rtsp::kSvacEsDumpDir);
+    if (parentDir.empty()) {
+        parentDir = "./svac_rtsp_es_dump";
+    }
+    File::create_path(parentDir + "/", 0777);
+
+    char name[64];
+    snprintf(name, sizeof(name), "rtsp_svac_%p_%s.es", encoderKey, getTimeStr("%Y%m%d_%H%M%S").c_str());
+    st.path = parentDir + "/" + name;
+    st.fp = File::create_file(st.path, "wb");
+    if (!st.fp) {
+        WarnL << "SVAC RTSP ES dump: cannot create " << st.path;
+        st.path.clear();
+        return nullptr;
+    }
+    InfoL << "SVAC RTSP ES dump started: " << st.path;
+    return st.fp;
+}
+
+void svacEsDumpBeforeRtsp(const void *encoderKey, const Frame::Ptr &frame)
+{
+    if (!encoderKey || !frame || frame->size() == 0) {
+        return;
+    }
+
+    GET_CONFIG(int, enabled, Rtsp::kSvacEsDump);
+    if (!enabled) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(g_svacEsDumpMutex);
+    auto &st = g_svacEsDumpFiles[encoderKey];
+    if (!st.fp) {
+        svacEsDumpOpen(encoderKey, st);
+    }
+    if (!st.fp) {
+        return;
+    }
+
+    const size_t n = fwrite(frame->data(), 1, frame->size(), st.fp);
+    if (n != frame->size()) {
+        WarnL << "SVAC RTSP ES dump write failed: " << st.path;
+        svacEsDumpClose(st);
+        g_svacEsDumpFiles.erase(encoderKey);
+        return;
+    }
+    st.bytes += n;
+    ++st.frames;
+}
+
+} // namespace
 
 #pragma pack(push, 1)
 
@@ -274,6 +362,8 @@ void SVACRtpEncoder::packRtpSingleNalu(const char *data, size_t len, uint64_t pt
 }
 
 bool SVACRtpEncoder::inputFrame(const Frame::Ptr &frame) {
+    svacEsDumpBeforeRtsp(this, frame);
+
     auto ptr = frame->data() + frame->prefixSize();
     if (frame->size() <= frame->prefixSize()) {
         return false;

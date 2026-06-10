@@ -770,8 +770,8 @@ DefaultSdp::DefaultSdp(int payload_type, const Track &track)
     if (payload_type < 96) {
         return;
     }
-    //_printer << "a=rtpmap:" << payload_type << " " << track.getCodecName() << "/" << getSampleRate();
-    _printer << "a=rtpmap:" << payload_type << " " << "H264" << "/" << getSampleRate();
+    _printer << "a=rtpmap:" << payload_type << " " << track.getCodecName() << "/" << getSampleRate();
+   // _printer << "a=rtpmap:" << payload_type << " " << "H264" << "/" << getSampleRate();
     if (track.getTrackType() == TrackAudio) {
         _printer << "/" << static_cast<const AudioTrack &>(track).getAudioChannel();
     }

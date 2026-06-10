@@ -97,7 +97,7 @@ bool MP4MuxerInterface::inputFrame(const Frame::Ptr &frame) {
     if (!_started) {
         // 该逻辑确保含有视频时，第一帧为关键帧  [AUTO-TRANSLATED:04f177fb]
         // This logic ensures that the first frame is a keyframe when there is video
-        if (_have_video && !frame->keyFrame()) {
+        if (_have_video && !frame->keyFrame() && !frame->configFrame()) {
             // 含有视频，但是不是关键帧，那么前面的帧丢弃  [AUTO-TRANSLATED:5f0ba99e]
             // Contains video, but not a keyframe, then the previous frames are discarded
             return false;
@@ -127,7 +127,8 @@ bool MP4MuxerInterface::inputFrame(const Frame::Ptr &frame) {
     auto &track = it->second;
     switch (frame->getCodecId()) {
         case CodecH264:
-        case CodecH265: {
+        case CodecH265:
+        case CodecSVACV: {
             // 这里的代码逻辑是让SPS、PPS、IDR这些时间戳相同的帧打包到一起当做一个帧处理，  [AUTO-TRANSLATED:edf57c32]
             // The code logic here is to package frames with the same timestamp, such as SPS, PPS, and IDR, as one frame,
             track.merger.inputFrame(frame, [this, &track](uint64_t dts, uint64_t pts, const Buffer::Ptr &buffer, bool have_idr) {

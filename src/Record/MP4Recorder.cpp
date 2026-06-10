@@ -47,26 +47,39 @@ void MP4Recorder::createFile() {
     auto full_path = _info.folder + date + "/" + file_name;
     auto full_path_tmp = _info.folder + date + "/." + file_name;
 
-    // ///record 业务逻辑//////  [AUTO-TRANSLATED:2e78931a]
-    // ///record Business Logic//////
     _info.start_time = ::time(NULL);
     _info.file_name = file_name;
     _info.file_path = full_path;
     GET_CONFIG(string, appName, Record::kAppName);
     _info.url = appName + "/" + _info.app + "/" + _info.stream + "/" + date + "/" + file_name;
 
+    if (_tracks.empty()) {
+        WarnL << "MP4 createFile skipped: no track, stream=" << _info.stream;
+        return;
+    }
+
     try {
         _muxer = std::make_shared<MP4Muxer>();
-        TraceL << "Open tmp mp4 file: " << full_path_tmp;
         _muxer->openMP4(full_path_tmp);
-        for (auto &track :_tracks) {
-            // 添加track  [AUTO-TRANSLATED:80ae762a]
-            // Add track
-            _muxer->addTrack(track);
+        int added = 0;
+        for (auto &track : _tracks) {
+            if (_muxer->addTrack(track)) {
+                ++added;
+            }
+        }
+        if (added == 0) {
+            WarnL << "MP4 createFile failed: addTrack rejected all tracks, tmp=" << full_path_tmp
+                  << " stream=" << _info.stream;
+            _muxer->closeMP4();
+            _muxer = nullptr;
+            return;
         }
         _full_path_tmp = full_path_tmp;
+        InfoL << "Open tmp mp4 file: " << full_path_tmp << " (" << added << " track(s))";
     } catch (std::exception &ex) {
-        WarnL << ex.what();
+        WarnL << "MP4 createFile exception: " << ex.what() << ", tmp=" << full_path_tmp;
+        _muxer = nullptr;
+        _full_path_tmp.clear();
     }
 }
 
@@ -87,8 +100,7 @@ void MP4Recorder::asyncClose() {
             // Get file size
             info.file_size = File::fileSize(full_path_tmp);
             if (info.file_size < 1024) {
-                // 录像文件太小，删除之  [AUTO-TRANSLATED:923d27c3]
-                // The recording file is too small, delete it
+                WarnL << "MP4 discarded (too small " << info.file_size << " bytes): " << full_path_tmp;
                 File::delete_file(full_path_tmp);
                 return;
             }
@@ -97,6 +109,7 @@ void MP4Recorder::asyncClose() {
             rename(full_path_tmp.data(), info.file_path.data());
         }
         TraceL << "Emit mp4 record event: " << info.file_path;
+        InfoL << "MP4 record saved: " << info.file_path << " (" << info.file_size << " bytes)";
         // 触发mp4录制切片生成事件  [AUTO-TRANSLATED:9959dcd4]
         // Trigger mp4 recording slice generation event
         NOTICE_EMIT(BroadcastRecordMP4Args, Broadcast::kBroadcastRecordMP4, info);

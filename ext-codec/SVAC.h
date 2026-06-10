@@ -97,11 +97,12 @@ public:
     int getVideoHeight() const override { return _height; }
     float getVideoFps() const override { return _fps; }
     bool ready() const override { return !_sps.empty() && !_pps.empty(); }
+    bool update() override;
 
     bool inputFrame(const Frame::Ptr &frame) override;
     void setExtraData(const uint8_t *data, size_t bytes) override;
 
-    toolkit::Buffer::Ptr getExtraData() const override { return nullptr; }
+    toolkit::Buffer::Ptr getExtraData() const override;
 
     std::vector<Frame::Ptr> getConfigFrames() const override;
 

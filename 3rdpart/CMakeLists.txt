@@ -48,10 +48,14 @@ set(MediaServer_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/media-server")
 
 # 添加 mov、flv 库用于 MP4 录制
 if (ENABLE_MP4)
-  # MOV
+  # MOV（CONFIGURE_DEPENDS：submodule 更新后自动重新扫描源文件）
   set(MediaServer_MOV_ROOT ${MediaServer_ROOT}/libmov)
-  aux_source_directory(${MediaServer_MOV_ROOT}/include MOV_SRC_LIST)
-  aux_source_directory(${MediaServer_MOV_ROOT}/source MOV_SRC_LIST)
+  file(GLOB MOV_SRC_LIST CONFIGURE_DEPENDS
+    "${MediaServer_MOV_ROOT}/source/*.c"
+    "${MediaServer_MOV_ROOT}/include/*.c")
+  if(NOT MOV_SRC_LIST)
+    message(FATAL_ERROR "libmov 源文件为空，请先: git submodule update --init 3rdpart/media-server")
+  endif()
   add_library(mov STATIC ${MOV_SRC_LIST})
   add_library(MediaServer::mov ALIAS mov)
   target_compile_options(mov PRIVATE ${COMPILE_OPTIONS_DEFAULT})

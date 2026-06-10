@@ -8,12 +8,43 @@
 #include "SVACRtp.h"
 #include "Extension/CommonRtmp.h"
 #include "Extension/Factory.h"
+#include "SPSParser.h"
 #include "Util/logger.h"
 
 using namespace std;
 using namespace toolkit;
 
 namespace mediakit {
+
+static bool getAVCInfo(const char *sps, size_t sps_len, int &iVideoWidth, int &iVideoHeight, float &iVideoFps) {
+    if (sps_len < 4) {
+        return false;
+    }
+    T_GetBitContext tGetBitBuf;
+    T_SVACSPS tSVACSpsInfo;
+    memset(&tGetBitBuf, 0, sizeof(tGetBitBuf));
+    memset(&tSVACSpsInfo, 0, sizeof(tSVACSpsInfo));
+    tGetBitBuf.pu8Buf = (uint8_t *)sps + 1;
+    tGetBitBuf.iBufSize = (int)(sps_len - 1);
+    if (0 != svacDecSeqParameterSet((void *)&tGetBitBuf, &tSVACSpsInfo)) {
+        return false;
+    }
+    iVideoWidth = tSVACSpsInfo.frame_width_minus_1 + 1;
+    iVideoHeight = tSVACSpsInfo.frame_height_minus_1 + 1;
+    if (tSVACSpsInfo.frame_rate == 0) {
+        iVideoFps = 25;
+    } else if (tSVACSpsInfo.frame_rate == 1) {
+        iVideoFps = 30;
+    } else {
+        iVideoFps = tSVACSpsInfo.frame_rate;
+    }
+    // ErrorL << iVideoWidth << " " << iVideoHeight << " " << iVideoFps;
+    return true;
+}
+
+static bool getAVCInfo(const string &strSps, int &iVideoWidth, int &iVideoHeight, float &iVideoFps) {
+    return getAVCInfo(strSps.data(), strSps.size(), iVideoWidth, iVideoHeight, iVideoFps);
+}
 
 bool SVACTrack::latestIsConfigFrame() const {
     return _latest_is_sps || _latest_is_pps || _latest_is_sec;
@@ -42,6 +73,9 @@ bool SVACTrack::inputFrame_l(const Frame::Ptr &frame) {
         case SVACFrame::NAL_SPS: {
             _sps.assign(frame->data() + frame->prefixSize(), frame->size() - frame->prefixSize());
             _latest_is_sps = true;
+            if (_width == 0 && !_sps.empty()) {
+                update();
+            }
             ret = VideoTrack::inputFrame(frame);
             break;
         }
@@ -120,6 +154,35 @@ vector<Frame::Ptr> SVACTrack::getConfigFrames() const {
         out.emplace_back(svacCreateConfigFrame<SVACFrame>(_sec, 0, getIndex()));
     }
     return out;
+}
+
+Buffer::Ptr SVACTrack::getExtraData() const {
+    if (!ready()) {
+        return nullptr;
+    }
+    std::string extra;
+    const auto appendNal = [&](const std::string &nal) {
+        if (nal.empty()) {
+            return;
+        }
+        extra.append("\x00\x00\x00\x01", 4);
+        extra.append(nal);
+    };
+    appendNal(_sps);
+    appendNal(_pps);
+    appendNal(_sec);
+    if (extra.empty()) {
+        return nullptr;
+    }
+    return std::make_shared<BufferString>(std::move(extra));
+}
+
+bool SVACTrack::update() {
+    if (_sps.empty()) {
+        return false;
+    }
+    // SVAC SPS 与 H.264 部分语法相近，尝试解析分辨率（失败时保持 0，不影响 MP4 封装）
+    return getAVCInfo(_sps, _width, _height, _fps);
 }
 
 Track::Ptr SVACTrack::clone() const {

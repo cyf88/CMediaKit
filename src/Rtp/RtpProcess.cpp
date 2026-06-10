@@ -290,7 +290,9 @@ void RtpProcess::emitOnPublish(uint32_t ssrc) {
                 }
                 strong_self->_muxer->setMediaListener(strong_self);
                 strong_self->doCachedFunc();
-                InfoP(strong_self) << "允许RTP推流，ssrc: " << printSSRC(ssrc);
+                InfoP(strong_self) << "允许RTP推流，ssrc: " << printSSRC(ssrc)
+                                   << " , mp4=" << option.enable_mp4
+                                   << " hls=" << option.enable_hls;
             } else {
                 strong_self->_auth_err = err;
                 WarnP(strong_self) << "禁止RTP推流:" << err;
