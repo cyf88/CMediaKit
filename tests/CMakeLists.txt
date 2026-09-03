@@ -66,3 +66,7 @@ if(TARGET test_rtp_pcap)
   target_include_directories(test_rtp_pcap SYSTEM PRIVATE ${PCAP_INCLUDE_DIRS})
   target_link_libraries(test_rtp_pcap  ${PCAP_LIBRARIES})
 endif()
+
+if(TARGET test_svac_rtp_pps)
+  target_include_directories(test_svac_rtp_pps PRIVATE ${CMAKE_SOURCE_DIR}/ext-codec)
+endif()

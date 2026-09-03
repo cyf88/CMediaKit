@@ -286,8 +286,8 @@ void SVACRtpEncoder::packRtpStapAMulti(const std::vector<std::pair<const char *,
     RtpCodec::inputRtp(rtp, gop_pos);
 }
 
-void SVACRtpEncoder::insertConfigFrame(uint64_t pts) {
-    if (_sps) {
+void SVACRtpEncoder::insertConfigFrame(uint64_t pts, bool with_sps) {
+    if (with_sps && _sps) {
         packRtp(_sps->data() + _sps->prefixSize(), _sps->size() - _sps->prefixSize(), pts, false, true);
     }
     if (_pps) {
@@ -361,6 +361,33 @@ void SVACRtpEncoder::packRtpSingleNalu(const char *data, size_t len, uint64_t pt
     RtpCodec::inputRtp(getRtpInfo().makeRtp(TrackVideo, data, len, is_mark, pts), gop_pos);
 }
 
+void SVACRtpEncoder::bindLastFrame(const Frame::Ptr &frame) {
+    _last_frame = Frame::getCacheAbleFrame(frame);
+    _last_sps = _sps;
+    _last_pps = _pps;
+    _last_sec = _sec;
+}
+
+void SVACRtpEncoder::packLastFrame(bool is_mark) {
+    if (!_last_frame) {
+        return;
+    }
+    auto sps = _sps;
+    auto pps = _pps;
+    auto sec = _sec;
+    _sps = _last_sps;
+    _pps = _last_pps;
+    _sec = _last_sec;
+    inputFrame_l(_last_frame, is_mark);
+    _sps = sps;
+    _pps = pps;
+    _sec = sec;
+    _last_frame = nullptr;
+    _last_sps = nullptr;
+    _last_pps = nullptr;
+    _last_sec = nullptr;
+}
+
 bool SVACRtpEncoder::inputFrame(const Frame::Ptr &frame) {
     svacEsDumpBeforeRtsp(this, frame);
 
@@ -374,6 +401,7 @@ bool SVACRtpEncoder::inputFrame(const Frame::Ptr &frame) {
             return true;
         }
         case SVACFrame::NAL_PPS: {
+            // 只更新缓存，不 flush：延迟帧已绑定入队时的 PPS；提前 flush 会让大帧 FU 突发。
             _pps = Frame::getCacheAbleFrame(frame);
             return true;
         }
@@ -387,23 +415,20 @@ bool SVACRtpEncoder::inputFrame(const Frame::Ptr &frame) {
     GET_CONFIG(int, lowLatency, Rtp::kLowLatency);
     if (lowLatency) {
         if (_last_frame) {
-            flush();
+            packLastFrame(true);
         }
         inputFrame_l(frame, true);
     } else {
         if (_last_frame) {
-            inputFrame_l(_last_frame, _last_frame->pts() != frame->pts());
+            packLastFrame(_last_frame->pts() != frame->pts());
         }
-        _last_frame = Frame::getCacheAbleFrame(frame);
+        bindLastFrame(frame);
     }
     return true;
 }
 
 void SVACRtpEncoder::flush() {
-    if (_last_frame) {
-        inputFrame_l(_last_frame, true);
-        _last_frame = nullptr;
-    }
+    packLastFrame(true);
 }
 
 bool SVACRtpEncoder::inputFrame_l(const Frame::Ptr &frame, bool is_mark) {
@@ -411,10 +436,13 @@ bool SVACRtpEncoder::inputFrame_l(const Frame::Ptr &frame, bool is_mark) {
     size_t vcl_len = frame->size() - frame->prefixSize();
     uint64_t pts = frame->pts();
     auto max_size = getRtpInfo().getMaxSize();
+    const int nal_type = SVAC_NAL_TYPE(*vcl);
+    const bool is_idr = (nal_type == SVACFrame::NAL_IDR_TILE || nal_type == SVACFrame::NAL_SVC_IDR);
 
-    if (frame->keyFrame()) {
+    // Track 会把紧跟 PPS 的 P 标成 keyFrame；SVAC 仍只需 PPS+SEC，SPS 仅 IDR 需要。
+    if (frame->keyFrame() || is_idr) {
         std::vector<std::pair<const char *, size_t>> nals;
-        if (_sps && _sps->size() > _sps->prefixSize()) {
+        if (is_idr && _sps && _sps->size() > _sps->prefixSize()) {
             nals.emplace_back(_sps->data() + _sps->prefixSize(), _sps->size() - _sps->prefixSize());
         }
         if (_pps && _pps->size() > _pps->prefixSize()) {
@@ -426,16 +454,16 @@ bool SVACRtpEncoder::inputFrame_l(const Frame::Ptr &frame, bool is_mark) {
         nals.emplace_back(vcl, vcl_len);
 
         if (nals.size() == 1) {
-            packRtp(vcl, vcl_len, pts, is_mark, true);
+            packRtp(vcl, vcl_len, pts, is_mark, is_idr);
             return true;
         }
         if (stapPayloadBytes(nals) <= max_size) {
-            packRtpStapAMulti(nals, pts, is_mark, true);
+            packRtpStapAMulti(nals, pts, is_mark, is_idr);
             return true;
         }
 
         std::vector<std::pair<const char *, size_t>> cfg;
-        if (_sps && _sps->size() > _sps->prefixSize()) {
+        if (is_idr && _sps && _sps->size() > _sps->prefixSize()) {
             cfg.emplace_back(_sps->data() + _sps->prefixSize(), _sps->size() - _sps->prefixSize());
         }
         if (_pps && _pps->size() > _pps->prefixSize()) {
@@ -445,13 +473,38 @@ bool SVACRtpEncoder::inputFrame_l(const Frame::Ptr &frame, bool is_mark) {
             cfg.emplace_back(_sec->data() + _sec->prefixSize(), _sec->size() - _sec->prefixSize());
         }
         if (!cfg.empty() && stapPayloadBytes(cfg) <= max_size) {
-            packRtpStapAMulti(cfg, pts, false, true);
+            packRtpStapAMulti(cfg, pts, false, is_idr);
             packRtp(vcl, vcl_len, pts, is_mark, false);
             return true;
         }
-        insertConfigFrame(pts);
+        insertConfigFrame(pts, is_idr);
         packRtp(vcl, vcl_len, pts, is_mark, false);
         return true;
+    }
+
+    if (_pps && _pps->size() > _pps->prefixSize()) {
+        const char *pps_p = _pps->data() + _pps->prefixSize();
+        size_t pps_len = _pps->size() - _pps->prefixSize();
+        if (_sec && _sec->size() > _sec->prefixSize()) {
+            const char *sec_p = _sec->data() + _sec->prefixSize();
+            size_t sec_len = _sec->size() - _sec->prefixSize();
+            std::vector<std::pair<const char *, size_t>> nals = { { pps_p, pps_len }, { sec_p, sec_len }, { vcl, vcl_len } };
+            if (stapPayloadBytes(nals) <= max_size) {
+                packRtpStapAMulti(nals, pts, is_mark, false);
+                return true;
+            }
+            std::vector<std::pair<const char *, size_t>> cfg = { { pps_p, pps_len }, { sec_p, sec_len } };
+            if (stapPayloadBytes(cfg) <= max_size) {
+                packRtpStapAMulti(cfg, pts, false, false);
+                packRtp(vcl, vcl_len, pts, is_mark, false);
+                return true;
+            }
+            packRtp(pps_p, pps_len, pts, false, false);
+            packRtp(sec_p, sec_len, pts, false, false);
+            packRtp(vcl, vcl_len, pts, is_mark, false);
+            return true;
+        }
+        packRtp(pps_p, pps_len, pts, false, false);
     }
 
     if (_sec && _sec->size() > _sec->prefixSize()) {

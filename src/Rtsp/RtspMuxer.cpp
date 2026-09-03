@@ -112,6 +112,11 @@ bool RtspMuxer::addTrack(const Track::Ptr &track) {
         GET_CONFIG(uint32_t, audio_mtu, Rtp::kAudioMtuSize);
         GET_CONFIG(uint32_t, video_mtu, Rtp::kVideoMtuSize);
         auto mtu = track->getTrackType() == TrackVideo ? video_mtu : audio_mtu;
+        // SVAC 单帧可达 50–80KB；1400 MTU 会拆成几十个 FU，UDP/突发下极易整帧丢失。
+        // RTSP/TCP 交织下可用更大包，显著减少分片（仍建议客户端强制 rtsp_transport=tcp）。
+        if (track->getTrackType() == TrackVideo && track->getCodecId() == CodecSVACV && mtu < 8000) {
+            mtu = 8000;
+        }
         encoder->setRtpInfo(ssrc, mtu, sdp->getSampleRate(), sdp->getPayloadType(), 2 * track->getTrackType(), track->getIndex());
     }
 
