@@ -3,8 +3,8 @@
  *
  * This file is part of ZLMediaKit(https://github.com/ZLMediaKit/ZLMediaKit).
  *
- * Use of this source code is governed by MIT-like license that can be found in the
- * LICENSE file in the root of the source tree. All contributing project authors
+ * Use of this source code is governed by MIT-like license that can be found in
+ * the LICENSE file in the root of the source tree. All contributing project authors
  * may be found in the AUTHORS file in the root of the source tree.
  */
 
@@ -13,10 +13,13 @@
 
 #if defined(ENABLE_RTPPROXY)
 #include <stdint.h>
+#include <string>
 #include "Decoder.h"
 #include "Http/HttpRequestSplitter.h"
 
-namespace mediakit{
+class SvacPsDemuxer;
+
+namespace mediakit {
 
 // ps解析器  [AUTO-TRANSLATED:f156a1f1]
 // ps parser
@@ -33,8 +36,23 @@ private:
     const char *onSearchPacketTail(const char *data, size_t len) override;
     ssize_t onRecvHeader(const char *, size_t) override { return 0; };
 
+    enum class Mode {
+        Probe,
+        Libmpeg,
+        Svac,
+    };
+
+    void startSvac();
+    void startLibmpeg();
+    void feedBuffered();
+    void feedLibmpeg(const uint8_t* data, size_t bytes);
+
 private:
     void *_ps_demuxer = nullptr;
+    SvacPsDemuxer *_svac = nullptr;
+    Mode _mode = Mode::Probe;
+    std::string _probe_buf;
+    std::string _lib_buf;
 };
 
 }//namespace mediakit
